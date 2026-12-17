@@ -8616,10 +8616,23 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
         renderTabs();
         renderMain();                 // skeletons, not a blank screen
         await loadData();
-        appLoading = false;
-        renderTabs();
       } catch (e) {
         console.error('Init error:', e);
+      } finally {
+        /* The skeletons used to survive a perfectly successful load.
+         *
+         * loadData() ends with renderAll() in its own finally, and that runs
+         * while appLoading is still true — so it repaints the skeletons. Then
+         * this function cleared the flag and called renderTabs(), which draws
+         * the tab bar and the bottom nav and nothing else. Nobody ever drew
+         * the content again, so the home screen sat on the shimmer after
+         * every sign-in until something unrelated triggered a render, like
+         * tapping a tab.
+         *
+         * Clearing the flag before the last paint, not after it, is the whole
+         * fix. It is in a finally so that a load that throws lands on the
+         * real screen too, rather than on a skeleton that never resolves. */
+        appLoading = false;
         renderTabs();
         renderAll();
       }
