@@ -317,8 +317,8 @@
   .subnav-btn::after { content: ""; position: absolute; inset: -5px -2px; }
   .subnav-btn:active { transform: scale(.97); }
   .subnav-btn.active {
-    background: var(--text); color: var(--bg);
-    border-color: var(--text); font-weight: 600;
+    background: var(--accent-soft); color: var(--accent);
+    border-color: var(--accent); font-weight: 600;
   }
 
   /* ── main ────────────────────────────────────────────────────────────── */
@@ -332,25 +332,65 @@
   @media (min-width: 769px) { main { max-width: 760px; padding: var(--s5) var(--s5) var(--s7); } }
 
   /* ── card ────────────────────────────────────────────────────────────── */
+  /*
+   * ═══ THE SHEET ═══
+   *
+   * Every screen in this app is dated lines with amounts beside them: bills,
+   * payments, credits, instalments. That is a statement, not a dashboard, and
+   * it was being poured into floating cards — which produced a card holding
+   * cards holding a date field, three borders deep, and about two useful rows
+   * per phone screen.
+   *
+   * So there are no boxes. One continuous sheet, with sections divided by a
+   * rule and a heading, and amounts in a right-hand column of tabular figures
+   * that stack into something you can read down. It is the shape a payslip
+   * has had for a century, for the same reason.
+   *
+   * .card keeps its name because 129 call sites use it and the data contract
+   * with the bot does not care what the page looks like.
+   */
   .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--r2);
-    padding: var(--s4);
-    margin-bottom: var(--s3);
-    box-shadow: var(--shadow);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: var(--s5) 0 var(--s4);
+    margin: 0;
+    border-bottom: 1px solid var(--border);
   }
-  .card > h2 { margin-bottom: var(--s1); }
-  .card > h2 + p { margin-bottom: var(--s3); }
+  main > .card:last-child { border-bottom: 0; }
+  main > .card:first-of-type { padding-top: var(--s3); }
+
+  /*
+   * A section inside a section is the same section. Nesting was the whole
+   * problem, so it is flattened here once rather than at every call site.
+   */
+  .card .card {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .card .card + .card { padding-top: var(--s4); }
+
+  /* The heading is the section's label on the sheet, so it sits tight to the
+   * lines it names rather than floating in padding. */
+  .card > h2 {
+    font-size: var(--f-body);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin-bottom: var(--s3);
+  }
+  .card > h2 + p { margin-bottom: var(--s3); margin-top: calc(var(--s2) * -1); }
 
   .card-hero {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--r3);
-    padding: var(--s5) var(--s4);
-    margin-bottom: var(--s3);
-    box-shadow: var(--shadow);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--s5) 0 var(--s4);
+    margin: 0;
+    box-shadow: none;
   }
+  main > .card-hero:last-child { border-bottom: 0; }
 
   /* ── the fortnight meter: the one bold thing ─────────────────────────── */
   /* The hero sits on the page ground rather than in a card: it is the page,
@@ -705,10 +745,11 @@
 
   /* ── kpi / stat tiles ────────────────────────────────────────────────── */
   .kpi-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--r2);
-    padding: var(--s4);
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--s3) 0 var(--s2);
   }
   .kpi-label {
     font-size: var(--f-caption);
@@ -817,39 +858,79 @@
 
   /* ── bills ───────────────────────────────────────────────────────────── */
   .bill-grid { display: flex; flex-direction: column; gap: var(--s2); }
+  /*
+   * A bill is two lines on the sheet: what it is and what it costs, then when
+   * it is next due and whether it has been paid. The date field and the Log
+   * and Delete buttons used to sit open under every bill, which is why one
+   * phone screen held a bill and a half. They are behind the disclosure now —
+   * <details> rather than a hand-rolled toggle, so the expanded state is
+   * announced and the keyboard works without anything being added for it.
+   */
   .bill-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--r2);
-    padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--border);
     transition: opacity var(--dur) var(--ease);
   }
+  .bill-card:last-child { border-bottom: 0; }
   .bill-card.inactive { opacity: .55; }
+
+  .bill-card > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: var(--s3) var(--s5) var(--s3) 0;
+    position: relative;
+    min-height: 44px;
+  }
+  .bill-card > summary::-webkit-details-marker { display: none; }
+  .bill-card > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: var(--r1);
+  }
+  /* The chevron is the only thing saying the row opens, so it turns. */
+  .bill-card > summary::after {
+    content: "";
+    position: absolute; right: var(--s2); top: 50%;
+    width: 7px; height: 7px;
+    border-right: 1.5px solid var(--text-dim);
+    border-bottom: 1.5px solid var(--text-dim);
+    transform: translateY(-70%) rotate(45deg);
+    transition: transform var(--dur) var(--ease);
+  }
+  .bill-card[open] > summary::after { transform: translateY(-30%) rotate(-135deg); }
+
   .bill-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
-  .bill-name { font-size: var(--f-body); font-weight: 500; }
+  .bill-name { font-size: var(--f-body); font-weight: 600; }
   .bill-amount { font-size: var(--f-body); font-weight: 600; }
+  .bill-sub {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: var(--s3); margin-top: 2px;
+  }
   .bill-meta, .bill-when {
     font-size: var(--f-foot);
     color: var(--text-muted);
   }
+  .bill-edit {
+    padding: 0 0 var(--s4);
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2);
+  }
+  .bill-edit .bill-when { width: 100%; }
   .bill-status { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s1); }
 
   /* State is a word plus a colour, never a colour alone. */
   .bill-state {
-    font-size: var(--f-caption);
-    font-weight: 600;
-    padding: 2px var(--s2);
-    border-radius: var(--r-full);
-    background: var(--surface);
+    font-size: var(--f-foot);
+    font-weight: 500;
+    background: transparent;
     color: var(--text-muted);
+    white-space: nowrap;
   }
   /* The renderer emits good / bad / watch / muted. Earlier versions of this
    * block listed pos / neg / warn, which match nothing the app produces, so
    * every bill pill rendered neutral grey whatever its state. */
-  .bill-state.good, .bill-state.pos, .bill-state.success, .bill-state.paid    { background: var(--pos-soft);  color: var(--pos); }
-  .bill-state.bad,  .bill-state.neg, .bill-state.danger,  .bill-state.overdue { background: var(--neg-soft);  color: var(--neg); }
-  .bill-state.watch,.bill-state.warn,.bill-state.warning, .bill-state.due     { background: var(--warn-soft); color: var(--warn); }
-  .bill-state.muted { background: var(--surface-2); color: var(--text-muted); }
+  .bill-state.good, .bill-state.pos, .bill-state.success, .bill-state.paid    { background: transparent;  color: var(--pos); }
+  .bill-state.bad,  .bill-state.neg, .bill-state.danger,  .bill-state.overdue { background: transparent;  color: var(--neg); }
+  .bill-state.watch,.bill-state.warn,.bill-state.warning, .bill-state.due     { background: transparent; color: var(--warn); }
+  .bill-state.muted { background: transparent; color: var(--text-dim); }
   .bill-actions { display: flex; gap: var(--s2); margin-top: var(--s2); flex-wrap: wrap; }
   .bill-remove {
     appearance: none; background: none; border: 0; cursor: pointer;
@@ -898,12 +979,23 @@
 
   /* ── debts ───────────────────────────────────────────────────────────── */
   .debt-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--r2);
-    padding: var(--s4);
-    margin-bottom: var(--s3);
-    box-shadow: var(--shadow);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--s4) 0;
+    margin: 0;
+    box-shadow: none;
+  }
+  .debt-card:last-child { border-bottom: 0; }
+  .debt-figures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s3) var(--s4);
+    margin-bottom: var(--s4);
+  }
+  @media (min-width: 560px) {
+    .debt-figures { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   .debt-card-header {
     display: flex; align-items: baseline; justify-content: space-between;
@@ -1296,6 +1388,50 @@
    * reaching the thing they just opened. Off-screen until focused, then it
    * sits over the header rather than shifting it.
    */
+  /*
+   * The ceilings were tiles in a grid, each holding a bordered number input:
+   * a box inside a box, and the last place in the app still laid out that way.
+   * One column of rows instead — the category on the left, what you allow it
+   * on the right, and how it is going underneath.
+   *
+   * Scoped to .category-grid because .category-item is also the clickable
+   * category chip elsewhere, which should stay a chip.
+   */
+  .category-grid { display: block; }
+  .cat-note { font-size: var(--f-foot); color: var(--text-muted); }
+  .category-grid .category-item {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: var(--s2) var(--s3);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--s3) 0;
+    text-align: left;
+    cursor: default;
+  }
+  .category-grid .category-item:last-child { border-bottom: 0; }
+  .category-grid .category-item > label {
+    font-size: var(--f-body);
+    font-weight: 500;
+  }
+  .category-grid .category-item > input {
+    width: 96px;
+    text-align: right;
+  }
+  .category-grid .category-item > div {
+    grid-column: 1 / -1;
+    margin-top: calc(var(--s1) * -1);
+  }
+
+  .more-detail > summary, .editor > summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+
   .skip-link {
     position: absolute;
     left: var(--s4);
@@ -1681,7 +1817,12 @@
     let checklistView = 'payday'; // session-only: 'payday' | 'monthly'
     function setChecklistView(v) { checklistView = v; renderMain(); }
     // Helpers
-    const AUD = n => ((n||0) < 0 ? '-$' : '$') + Math.abs(n||0).toLocaleString('en-AU', {minimumFractionDigits:0, maximumFractionDigits:0});
+    // A true minus (U+2212), not a hyphen. In a column of right-aligned
+    // figures the hyphen sits too high and too short to read as a sign, and
+    // the app was already writing − by hand next to AUD's hyphen, so one
+    // ledger column showed both glyphs. Screen readers say "minus" for this
+    // one and "dash" for the other, so it reads better as well.
+    const AUD = n => ((n||0) < 0 ? '−$' : '$') + Math.abs(n||0).toLocaleString('en-AU', {minimumFractionDigits:0, maximumFractionDigits:0});
     /**
      * A per-period amount as a monthly average.
      *
@@ -3856,7 +3997,7 @@
             : ''}
         </div>
         <div class="form-row" style="margin-top:1rem;">
-          <input type="number" id="myPayAmount" placeholder="Different amount" min="0">
+          <input type="number" id="myPayAmount" placeholder="Different amount" aria-label="Amount of this pay, if it differs from usual" min="0">
           <input type="date" id="myPayDate" aria-label="Date this pay arrived" value="${today()}">
           <button class="btn-primary" onclick="logMyPay()" style="flex:0 0 auto;">Log</button>
         </div>
@@ -4017,7 +4158,7 @@
     function renderTransactions() {
       return `
         <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-          <input type="text" id="txSearch" placeholder="Search..." oninput="refreshTxView()" style="flex: 1; min-width: 150px;">
+          <input type="text" id="txSearch" placeholder="Search..." aria-label="Search transactions" oninput="refreshTxView()" style="flex: 1; min-width: 150px;">
           <select id="txMonth" aria-label="Filter by month" onchange="refreshTxView()" style="flex: 1; min-width: 130px;">
             ${renderMonthOptions()}
           </select>
@@ -4041,7 +4182,7 @@
           <div style="overflow-x: auto;">
             <table class="stackable">
               <thead><tr>
-                <th style="width:34px;"><input type="checkbox" id="txSelectAll" onchange="toggleTxSelectAll(this.checked)" title="Select everything shown"></th>
+                <th style="width:34px;"><input type="checkbox" id="txSelectAll" onchange="toggleTxSelectAll(this.checked)" aria-label="Select every transaction shown" title="Select everything shown"></th>
                 <th>Date</th><th>Name</th><th>Category</th><th>Type</th><th style="text-align: right;">Amount</th><th style="width: 50px;"></th>
               </tr></thead>
               <tbody id="txTbody">${renderTxRows()}</tbody>
@@ -4439,28 +4580,30 @@
                 : { text: days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : 'Due in ' + days + ' days', tone: 'watch' };
               const cadence = ['weekly','fortnightly'].includes((b.freq||'').toLowerCase());
 
-              return `<div class="bill-card${!b.active ? ' inactive' : ''}">
-                <div class="bill-top">
-                  <div>
+              return `<details class="bill-card${!b.active ? ' inactive' : ''}">
+                <summary>
+                  <div class="bill-top">
                     <div class="bill-name">${h(b.name)}</div>
-                    <div class="bill-meta">${h(b.category)} &middot; ${h(b.freq)}</div>
+                    <div class="bill-amount num">${AUD(b.amount)}</div>
                   </div>
-                  <div class="bill-amount num">${AUD(b.amount)}</div>
-                </div>
-                <div class="bill-state ${state.tone}">${state.text}</div>
-                <div class="bill-when">
-                  <span>Next ${formatDate(next)}</span>
-                  ${cadence
-                    ? `<label>from <input type="date" value="${b.anchorDate || ''}" onchange="updateBillAnchor(${b.id}, this.value)"></label>`
-                    : `<span>day ${b.dueDay} monthly</span>`}
-                </div>
-                <div class="bill-actions">
+                  <div class="bill-sub">
+                    <div class="bill-meta">${formatDate(next)}, ${h(b.freq)}</div>
+                    <div class="bill-state ${state.tone}">${state.text}</div>
+                  </div>
+                </summary>
+                <div class="bill-edit">
+                  <div class="bill-when">
+                    ${h(b.category)} &mdash;
+                    ${cadence
+                      ? `<label>falls on <input type="date" value="${b.anchorDate || ''}" onchange="updateBillAnchor(${b.id}, this.value)" aria-label="Date ${h(b.name)} falls on"></label>`
+                      : `<span>day ${b.dueDay} of the month</span>`}
+                  </div>
                   ${paid
                     ? `<button class="btn-small" onclick="resetBillPaid(${b.id})">Undo payment</button>`
                     : `<button class="btn-small btn-success" onclick="markBillPaid(${b.id})">Log ${AUD(b.amount)}</button>`}
                   <button class="btn-small bill-remove" onclick="deleteBill(${b.id})">Delete</button>
                 </div>
-              </div>`;
+              </details>`;
             }).join('')}
           </div>
         </div>
@@ -4809,9 +4952,9 @@
         <div class="debt-card">
           <div class="debt-card-header">
             <div style="display: flex; align-items: center; gap: 0.5rem;"><span style="width: 24px; height: 24px; background: var(--border-soft); border-radius: 4px; text-align: center; line-height: 24px; font-weight: 600; font-size: 12px;">${order}</span><h3>${h(debt.name)}</h3></div>
-            <button class="btn-danger btn-small" onclick="deleteDebt(${debt.id})">Delete</button>
+            <button class="btn-small bill-remove" onclick="deleteDebt(${debt.id})">Delete</button>
           </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+          <div class="debt-figures">
             <div><div class="text-muted" style="font-size: 11px;">Balance</div><div style="font-weight: 700; margin-top: 0.25rem;" class="num">${AUD(debt.balance)}</div></div>
             <div><div class="text-muted" style="font-size: 11px;">Rate</div><div style="font-weight: 700; margin-top: 0.25rem; color: ${debt.rate > 0 ? 'var(--text)' : 'var(--pos)'};">${debt.rate}%</div></div>
             <div><div class="text-muted" style="font-size: 11px;">Minimum</div><div style="font-weight: 700; margin-top: 0.25rem;" class="num">${AUD(toMonthly(debt.minPayment, debt.minFreq || 'monthly'))}/mo</div></div>
@@ -4844,7 +4987,7 @@
           <div style="padding-top: 1rem; border-top: 1px solid var(--border);">
             <label style="font-weight: 600; margin-bottom: 0.5rem; display: block; font-size: 13px;">Log a payment</label>
             <div class="form-row">
-              <input type="number" id="debtPayAmount_${debt.id}" placeholder="Amount paid" min="0">
+              <input type="number" id="debtPayAmount_${debt.id}" placeholder="Amount paid" min="0" aria-label="Amount paid off ${h(debt.name)}">
               <input type="date" id="debtPayDate_${debt.id}" value="${today()}" aria-label="Payment date for ${h(debt.name)}">
               <button class="btn-primary" onclick="logDebtPayment(${debt.id})" style="flex: 0 0 auto;">Log Payment</button>
             </div>
@@ -5247,9 +5390,8 @@
               return `
                 <div class="category-item">
                   <label>${h(cat)}</label>
-                  <input type="number" value="${ceiling}" onchange="setBudgetCeiling(${jsArg(cat)}, this.value)" min="0" placeholder="$">
-                  <div style="font-size: 12px; color: var(--text-muted);">Spent: ${AUD(spent)} / ${AUD(ceiling)}<br>Remaining: <span class="num" style="font-weight: 600; color: ${remaining < 0 ? 'var(--danger)' : 'var(--success)'}">${AUD(remaining)}</span><br>${AUD(weekly)}/week</div>
-                  <div class="progress"><div class="progress-fill ${percent > 100 ? 'danger' : percent > 75 ? 'warning' : 'success'}" style="width: ${Math.min(100, percent)}%"></div></div>
+                  <input type="number" value="${ceiling}" onchange="setBudgetCeiling(${jsArg(cat)}, this.value)" min="0" placeholder="$" aria-label="Monthly ceiling for ${h(cat)}">
+                  ${ceiling > 0 ? `<div class="cat-note">${AUD(spent)} spent, ${AUD(weekly)} a week</div>` : ''}
                 </div>
               `;
             }).join('')}
@@ -5990,7 +6132,7 @@
             </div>
           </div>
           <div style="display: flex; gap: 0.75rem; margin-top: 1rem; flex-wrap: wrap; align-items: center;">
-            <input type="number" id="goalDeposit_${g.id}" placeholder="Add to saved amount" min="0" style="flex:1; min-width: 120px;">
+            <input type="number" id="goalDeposit_${g.id}" placeholder="Add to saved amount" aria-label="Amount to add to ${h(g.name)}" min="0" style="flex:1; min-width: 120px;">
             <button class="btn-success btn-small" onclick="addToGoalSaved(${g.id})">+ Add Savings</button>
             <button class="btn-secondary btn-small" onclick="markGoalAchieved(${g.id})">Mark Achieved</button>
           </div>
@@ -8499,7 +8641,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-11-03.1';
+    const FF_BUILD = '2026-12-17.1';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
