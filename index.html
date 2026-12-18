@@ -6909,7 +6909,7 @@
 
         ${untrackedOnly.length ? `<div class="card">
           <h2>Leaving, but not in your bills</h2>
-          <p>Your payday total doesn't know about ${untrackedOnly.length === 1 ? 'this one' : 'these'}, so it thinks you have ${AUD(untrackedOnly.reduce((s, r) => s + r.monthly, 0))} a month more than you do.</p>
+          <p>Your payday total is overstated by ${AUD(missing)} a month, because it doesn't know these charges exist.${untracked.length !== untrackedOnly.length ? ` That figure includes the ${untracked.length - untrackedOnly.length === 1 ? 'one' : untracked.length - untrackedOnly.length} under Went up.` : ''}</p>
           ${untrackedOnly.map(row).join('')}
         </div>` : ''}
 
