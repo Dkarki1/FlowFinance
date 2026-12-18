@@ -3362,7 +3362,7 @@
         { id: 'budget',     label: 'Budget',        render: renderBudget,           after: renderBudgetCharts },
         { id: 'categories', label: 'Categories',    render: renderSpendingCategory },
         { id: 'trends',     label: 'Trends',        render: renderTrends,           after: renderTrendCharts },
-        { id: 'subs',       label: 'Subscriptions', render: renderSubscriptions },
+        { id: 'subs',       label: 'Recurring',     render: renderSubscriptions },
         { id: 'compare',    label: 'Compare',       render: renderCompare }
       ]},
       { id: 'money', label: 'Bills & Income', short: 'Bills', icon: 'bills', sections: [
@@ -6705,87 +6705,295 @@
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // SUBSCRIPTION AUDIT
+    // RECURRING CHARGE DETECTION
+    //
+    // This used to be a list of 40 brand names. If a charge's text contained
+    // "netflix" it was a subscription; if it didn't, it did not exist. That
+    // found Netflix and missed Budget Direct Insurance, the gym, the rent and
+    // every direct debit whose merchant nobody at a streaming company has
+    // heard of — which is most of the money that leaves on a schedule.
+    //
+    // A recurring charge is not a brand. It is the same payee, for about the
+    // same amount, at a steady interval. That is what this measures.
     // ═══════════════════════════════════════════════════════════════
-    function detectSubscriptions() {
-      const subKeywords = ['netflix','spotify','amazon','apple','google','youtube','disney','stan','binge','foxtel','microsoft','adobe','canva','dropbox','icloud','gym','fitness','audible','kindle','tidal','hulu','paramount','peacock','hbo','prime','onedrive','notion','slack','zoom','linkedin','chatgpt','openai','anthropic','midjourney','afterpay','zip','humm'];
-      const recurring = {};
-      transactions.filter(isSpend).forEach(t => {
-        const name = t.name.toLowerCase();
-        const isKnown = subKeywords.some(k => name.includes(k));
-        if (isKnown || bills.some(b => b.name.toLowerCase() === name)) {
-          const key = t.name.toLowerCase().trim();
-          if (!recurring[key]) recurring[key] = { name: t.name, amounts: [], dates: [] };
-          recurring[key].amounts.push(t.amount);
-          recurring[key].dates.push(t.date);
-        }
-      });
-      return Object.values(recurring).map(s => ({
-        ...s,
-        avg: s.amounts.reduce((a,b) => a+b, 0) / s.amounts.length,
-        monthly: s.amounts.reduce((a,b) => a+b, 0) / Math.max(1, new Set(s.dates.map(d => d.substring(0,7))).size),
-        count: s.amounts.length
-      })).sort((a,b) => b.monthly - a.monthly);
+
+    /* Two charges from one payee rarely read the same: banks staple on card
+     * numbers, suburbs and reference ids. Strip the statement noise so the
+     * same payee lands in the same bucket. It only has to be CONSISTENT, not
+     * pretty — the name shown to the user comes from the transaction itself. */
+    function normaliseMerchant(name) {
+      return String(name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]+/g, ' ')
+        .replace(/\b(pos|eftpos|visa|mastercard|card|xx+|pty|ltd|aus|au)\b/g, ' ')
+        .replace(/\b\d{3,}\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
     }
+
+    const DAY_MS = 86400000;
+    const daysBetween = (a, b) =>
+      Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / DAY_MS);
+
+    const median = arr => {
+      const s = [...arr].sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+
+    /* Only the four the bill model can actually express get `billable`. A
+     * quarterly charge is real and worth showing, but writing it to bills as
+     * "monthly" would be a lie the rest of the app would then act on. */
+    const CADENCES = [
+      { freq: 'weekly',      label: 'weekly',            days: 7,   tol: 2,  billable: true  },
+      { freq: 'fortnightly', label: 'fortnightly',       days: 14,  tol: 3,  billable: true  },
+      { freq: 'monthly',     label: 'monthly',           days: 30,  tol: 5,  billable: true  },
+      { freq: 'quarterly',   label: 'every 3 months',    days: 91,  tol: 12, billable: false },
+      { freq: 'yearly',      label: 'yearly',            days: 365, tol: 30, billable: true  }
+    ];
+
+    function detectRecurring() {
+      const groups = {};
+      (transactions || []).filter(isSpend).forEach(t => {
+        if (!t.date || !t.name) return;
+        const key = normaliseMerchant(t.name);
+        if (key.length < 3) return;
+        (groups[key] = groups[key] || []).push(t);
+      });
+
+      const found = [];
+      Object.entries(groups).forEach(([key, txs]) => {
+        // One charge is a purchase. Two is a coincidence. Three is a pattern.
+        if (txs.length < 3) return;
+        txs.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+
+        // Same payee twice in one day is one event split in two, not a cycle.
+        const dates = [...new Set(txs.map(t => t.date))];
+        if (dates.length < 3) return;
+
+        const gaps = dates.slice(1).map((d, i) => daysBetween(dates[i], d)).filter(g => g > 0);
+        if (gaps.length < 2) return;
+        const gap = median(gaps);
+
+        const cadence = CADENCES.find(c => Math.abs(gap - c.days) <= c.tol);
+        if (!cadence) return;
+
+        // A steady median hides a mess: 7, 7, 60 has a median of 7. Most of
+        // the intervals have to agree before this counts as a schedule.
+        const onBeat = gaps.filter(g => Math.abs(g - gap) <= cadence.tol).length;
+        if (onBeat / gaps.length < 0.6) return;
+
+        const amounts = txs.map(t => +t.amount || 0).filter(a => a > 0);
+        if (amounts.length < 3) return;
+        const typical = median(amounts);
+        if (typical <= 0) return;
+
+        // Usage-based bills move; a different purchase each time is not a
+        // bill. Let it breathe, but not without limit.
+        const spread = (Math.max(...amounts) - Math.min(...amounts)) / typical;
+        if (spread > 0.6) return;
+
+        const last = txs[txs.length - 1];
+        const lastAmount = +last.amount || 0;
+        const earlier = amounts.slice(0, -1);
+        const was = earlier.length ? median(earlier) : lastAmount;
+
+        // Worth a word only if it is both proportionally and actually bigger.
+        const rise = (lastAmount > was * 1.05 && lastAmount - was >= 1)
+          ? { was, now: lastAmount, diff: lastAmount - was, perYear: (lastAmount - was) * (365 / gap) }
+          : null;
+
+        const bill = (bills || []).find(b => {
+          const bk = normaliseMerchant(b.name);
+          return bk && (bk === key || bk.includes(key) || key.includes(bk));
+        }) || null;
+
+        const nextDate = new Date(new Date(last.date + 'T00:00:00').getTime() + gap * DAY_MS)
+          .toISOString().split('T')[0];
+
+        /* The latest charge's text is the wrong thing to name a bill after:
+         * if the bank stapled a reference number on, that number becomes the
+         * bill's name forever. Prefer the spelling the payee uses most often,
+         * and fall back to the stripped key when every line reads differently. */
+        const tally = {};
+        txs.forEach(t => { tally[t.name] = (tally[t.name] || 0) + 1; });
+        const [topName, topCount] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+        const name = topCount > 1
+          ? topName
+          : key.replace(/\b[a-z]/g, c => c.toUpperCase());
+
+        found.push({
+          key,
+          name,
+          category: last.category || 'Other',
+          count: dates.length,
+          typical,
+          lastAmount,
+          lastDate: last.date,
+          nextDate,
+          gap,
+          freq: cadence.freq,
+          cadence: cadence.label,
+          billable: cadence.billable,
+          /* Project forward from what it costs NOW. Once a price has risen the
+           * median is history, and quoting history as "a month" understates
+           * every total built on it. Without a rise the median is the steadier
+           * basis, since a usage-based bill swings either way. */
+          monthly: (rise ? lastAmount : typical) * (365 / 12) / gap,
+          rise,
+          bill,
+          inBills: !!bill
+        });
+      });
+
+      return found.sort((a, b) => b.monthly - a.monthly);
+    }
+
     function renderSubscriptions() {
-      const subs = detectSubscriptions();
-      const totalMonthly = subs.reduce((s,x) => s + x.monthly, 0);
+      const found = detectRecurring();
+      const untracked = found.filter(r => !r.inBills && r.billable);
+      const monthly   = found.reduce((s, r) => s + r.monthly, 0);
+      const missing   = untracked.reduce((s, r) => s + r.monthly, 0);
+
+      /* One charge, one row. A charge that is both untracked and dearer than
+       * it was belongs under the louder heading; listing it twice reads as
+       * two separate charges from the same payee. The Add button travels with
+       * the row, so nothing is lost by moving it. */
+      const risen         = found.filter(r => r.rise);
+      const untrackedOnly = untracked.filter(r => !r.rise);
+
+      const row = (r) => {
+        const when = r.inBills
+          ? `<span class="bill-state muted">already a bill</span>`
+          : `<span class="bill-state watch">not in your bills</span>`;
+        return `<details class="bill-card">
+          <summary>
+            <div class="bill-top">
+              <div class="bill-name">${h(r.name)}</div>
+              <div class="bill-amount num">${AUD(r.rise ? r.lastAmount : r.typical)}</div>
+            </div>
+            <div class="bill-sub">
+              <div class="bill-meta">${h(r.cadence)} · ${AUD(r.monthly)} a month</div>
+              ${when}
+            </div>
+          </summary>
+          <div class="bill-edit">
+            <div class="bill-when">
+              ${r.count} charges, last on ${formatDate(r.lastDate)} · next around ${formatDate(r.nextDate)}
+              ${r.rise ? `<br><span style="color: var(--warn);">Was ${AUD(r.rise.was)}, now ${AUD(r.rise.now)} — ${AUD(r.rise.perYear)} a year more.</span>` : ''}
+              ${!r.billable ? `<br><span class="text-muted">Bills can't express this cadence yet, so it stays out of your payday total.</span>` : ''}
+            </div>
+            ${r.inBills || !r.billable ? '' :
+              `<button class="btn-small btn-success" onclick="addRecurringAsBill(${jsArg(r.key)})">Add as a bill</button>`}
+            ${r.inBills && r.rise && Math.abs((r.bill.amount || 0) - r.lastAmount) >= 1 ?
+              `<button class="btn-small" onclick="updateBillAmountTo(${r.bill.id}, ${r.lastAmount})">Update bill to ${AUD(r.lastAmount)}</button>` : ''}
+            ${r.inBills && r.bill.active !== false ?
+              `<button class="btn-small bill-remove" onclick="cancelSub(${jsArg(r.bill.name)})">I've cancelled this</button>` : ''}
+          </div>
+        </details>`;
+      };
+
       return `
-        <div class="card card-hero">
-          <h2>Subscription Audit</h2>
-          <p style="opacity:0.8;font-size:13px;margin-top:0.25rem;">Detected from your transaction history. Review each one — keep it or cut it.</p>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:1rem;margin-top:1.5rem;">
-            <div style="text-align:center;background:var(--surface);border-radius:10px;padding:1rem;">
-              <div style="font-size:11px;opacity:0.7;text-transform:uppercase;">Detected</div>
-              <div style="font-size:24px;font-weight:700;margin-top:0.25rem;">${subs.length}</div>
-            </div>
-            <div style="text-align:center;background:var(--surface);border-radius:10px;padding:1rem;">
-              <div style="font-size:11px;opacity:0.7;text-transform:uppercase;">Monthly Cost</div>
-              <div style="font-size:24px;font-weight:700;margin-top:0.25rem;" class="num">${AUD(totalMonthly)}</div>
-            </div>
-            <div style="text-align:center;background:var(--surface);border-radius:10px;padding:1rem;">
-              <div style="font-size:11px;opacity:0.7;text-transform:uppercase;">Annual Cost</div>
-              <div style="font-size:24px;font-weight:700;margin-top:0.25rem;" class="num">${AUD(totalMonthly*12)}</div>
-            </div>
+        <div class="card">
+          <h2>What leaves on a schedule</h2>
+          <p>Found by looking for the same payee, for about the same amount, at a steady interval — not by matching brand names.</p>
+          <div class="debt-figures">
+            <div><div class="text-muted" style="font-size: 11px;">Recurring charges</div><div style="font-weight: 700; margin-top: 0.25rem;">${found.length}</div></div>
+            <div><div class="text-muted" style="font-size: 11px;">A month</div><div style="font-weight: 700; margin-top: 0.25rem;" class="num">${AUD(monthly)}</div></div>
+            <div><div class="text-muted" style="font-size: 11px;">A year</div><div style="font-weight: 700; margin-top: 0.25rem;" class="num">${AUD(monthly * 12)}</div></div>
+            <div><div class="text-muted" style="font-size: 11px;">Not in your bills</div><div style="font-weight: 700; margin-top: 0.25rem; color: ${untracked.length ? 'var(--warn)' : 'var(--pos)'};" class="num">${AUD(missing)}</div></div>
           </div>
         </div>
-        ${subs.length === 0 ? `<div class="card"><p class="text-muted text-center">No subscriptions detected yet — add transactions to your log first.</p></div>` :
-          subs.map(s => `
-            <div class="card" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
-              <div style="width:40px;height:40px;background:var(--surface);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;color:var(--text-muted);flex-shrink:0;">${h(s.name.charAt(0).toUpperCase())}</div>
-              <div style="flex:1;min-width:150px;">
-                <div style="font-weight:600;">${h(s.name)}</div>
-                <div style="font-size:12px;color:var(--text-muted);">${s.count} charges detected · avg ${AUD(s.avg)} each</div>
-              </div>
-              <div style="text-align:right;">
-                <div class="num" style="font-weight:700;font-size:16px;">${AUD(s.monthly)}<span style="font-size:11px;color:var(--text-muted);">/mo</span></div>
-                <div class="num" style="font-size:12px;color:var(--text-dim);">${AUD(s.monthly*12)}/yr</div>
-              </div>
-              <div style="display:flex;gap:0.5rem;">
-                <button class="btn-success btn-small" onclick="showToast('✓ Keeping ' + ${jsArg(s.name)},'success')">Keep ✓</button>
-                <button class="btn-danger btn-small" onclick="cancelSub(${jsArg(s.name)})">Cancel ✗</button>
-              </div>
-            </div>`).join('')}
+
+        ${found.length === 0 ? `<div class="card"><p class="text-muted">Nothing recurring yet. Three charges to the same payee on a steady interval is enough to find one.</p></div>` : ''}
+
+        ${untrackedOnly.length ? `<div class="card">
+          <h2>Leaving, but not in your bills</h2>
+          <p>Your payday total doesn't know about ${untrackedOnly.length === 1 ? 'this one' : 'these'}, so it thinks you have ${AUD(untrackedOnly.reduce((s, r) => s + r.monthly, 0))} a month more than you do.</p>
+          ${untrackedOnly.map(row).join('')}
+        </div>` : ''}
+
+        ${risen.length ? `<div class="card">
+          <h2>Went up</h2>
+          <p>The latest charge was higher than it used to be.</p>
+          ${risen.map(row).join('')}
+        </div>` : ''}
+
+        ${found.filter(r => r.inBills && !r.rise).length ? `<div class="card">
+          <h2>Tracked and steady</h2>
+          ${found.filter(r => r.inBills && !r.rise).map(row).join('')}
+        </div>` : ''}
+
+        ${found.filter(r => !r.inBills && !r.billable && !r.rise).length ? `<div class="card">
+          <h2>Recurring, odd cadence</h2>
+          ${found.filter(r => !r.inBills && !r.billable && !r.rise).map(row).join('')}
+        </div>` : ''}
+
         <div class="card">
-          <h2>Add Manual Subscription</h2>
-          <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Add subscriptions not in your transaction history yet.</p>
+          <h2>Add one by hand</h2>
+          <p>For something that charges on a schedule but isn't in your transactions yet.</p>
           <div class="form-row">
-            <div class="form-group"><label>Name</label><input type="text" id="subName" placeholder="e.g. Spotify"></div>
-            <div class="form-group"><label>Monthly Cost</label><input type="number" id="subCost" placeholder="0" min="0"></div>
+            <div class="form-group"><label for="subName">Name</label><input type="text" id="subName" placeholder="e.g. Spotify"></div>
+            <div class="form-group"><label for="subCost">Amount each time</label><input type="number" id="subCost" placeholder="0" min="0"></div>
+            <div class="form-group"><label for="subFreq">How often</label><select id="subFreq"><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly" selected>Monthly</option><option value="yearly">Yearly</option></select></div>
           </div>
-          <button class="btn-primary" onclick="addManualSub()">Add to Bills</button>
+          <button class="btn-primary" onclick="addManualSub()">Add to bills</button>
         </div>`;
     }
+
+    /* One tap from "the app noticed this" to "the app is counting it".
+     * Everything the bill needs is already known: how much, how often, and
+     * which day it lands on. Asking the user to retype it would be the point
+     * of the detector, wasted. */
+    function addRecurringAsBill(key) {
+      const r = detectRecurring().find(x => x.key === key);
+      if (!r) { showToast('That charge is no longer being detected', 'error'); return; }
+      if (r.inBills) { showToast(r.name + ' is already in your bills', 'default'); return; }
+      const monthlyLike = r.freq === 'monthly' || r.freq === 'yearly';
+      bills.push({
+        id: Date.now(),
+        name: r.name,
+        amount: r.lastAmount || r.typical,
+        freq: r.freq,
+        // A number, never the string an input hands over — readers that test
+        // `typeof === 'number'` silently fall back to the 1st otherwise.
+        dueDay: normaliseDueDay(Number(r.nextDate.split('-')[2])),
+        anchorDate: monthlyLike ? null : r.nextDate,
+        category: r.category,
+        active: true
+      });
+      saveBills();
+      showToast('✓ ' + r.name + ' is now a bill', 'success');
+    }
+
+    function updateBillAmountTo(id, amount) {
+      const bill = (bills || []).find(b => b.id === id);
+      if (!bill) { showToast('That bill no longer exists', 'error'); return; }
+      bill.amount = amount;
+      saveBills();
+      showToast('✓ ' + bill.name + ' updated to ' + AUD(amount), 'success');
+    }
+
     function cancelSub(name) {
-      const bill = bills.find(b => b.name.toLowerCase() === name.toLowerCase());
+      const bill = bills.find(b => b.name.toLowerCase() === String(name).toLowerCase());
       if (bill) { bill.active = false; saveBills(); showToast('✓ ' + name + ' deactivated in Bills', 'success'); }
       else showToast('Add ' + name + ' to Bills to track it properly', 'default');
     }
+
     function addManualSub() {
       const name = document.getElementById('subName').value.trim();
       const amount = parseFloat(document.getElementById('subCost').value) || 0;
+      const freq = document.getElementById('subFreq')?.value || 'monthly';
       if (!name || amount <= 0) { showToast('Fill in all fields', 'error'); return; }
-      bills.push({ id: Date.now(), name, amount, freq: 'monthly', dueDay: '1', category: 'Entertainment', active: true, paid: false, paidDate: '' });
+      const monthlyLike = freq === 'monthly' || freq === 'yearly';
+      bills.push({
+        id: Date.now(), name, amount, freq,
+        // Was the string '1', which every `typeof === 'number'` reader in the
+        // app treated as "no day given" and defaulted to the 1st.
+        dueDay: new Date().getDate(),
+        anchorDate: monthlyLike ? null : today(),
+        category: 'Entertainment', active: true
+      });
       saveBills();
       document.getElementById('subName').value = '';
       document.getElementById('subCost').value = '';
@@ -8654,7 +8862,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-17.1';
+    const FF_BUILD = '2026-12-18.1';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
