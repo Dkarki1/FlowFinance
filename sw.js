@@ -16,7 +16,7 @@
  * depends on remembering to.
  */
 
-const CACHE_VERSION = 'v39';
+const CACHE_VERSION = 'v40';
 const CACHE_NAME = `flowfinance-${CACHE_VERSION}`;
 
 // Only genuinely static things belong here. index.html deliberately does not:
@@ -52,11 +52,26 @@ function isAppShell(request, url) {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
 
-  // Firebase: never serve auth or database traffic from a cache.
-  if (url.hostname.includes('firebase') || url.hostname.includes('google')) {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request))
-    );
+  /* Firebase: get out of the way completely.
+   *
+   * The intent here was right — never serve auth or database traffic from a
+   * cache — but calling respondWith() still puts this worker in the middle of
+   * every Firebase request. The realtime database keeps a long-lived
+   * connection open, and where a websocket is unavailable it falls back to
+   * long-polling: requests held open on purpose that stream as data arrives.
+   * Passing those through respondWith(fetch(...)) breaks the streaming, and
+   * the .catch() was worse, since on any blip it answered a live database
+   * poll out of the cache. The SDK cannot make sense of a stale reply to a
+   * poll, so it neither fails nor succeeds — it hangs, which is the app stuck
+   * on "Syncing...".
+   *
+   * Returning without respondWith() leaves the request entirely to the
+   * browser, which is what unproxied traffic should look like. Nothing here
+   * was ever cached, so stepping aside loses nothing. */
+  if (url.hostname.includes('firebase') ||
+      url.hostname.includes('firebasedatabase') ||
+      url.hostname.includes('firebaseio') ||
+      url.hostname.includes('google')) {
     return;
   }
 

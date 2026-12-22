@@ -2007,11 +2007,37 @@
       clearTimeout(_toastTimer);
       _toastTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 4000);
     }
-    // Loading
+    /* Loading
+     *
+     * The overlay is shown and hidden by hand from several places, and every
+     * one of them hides it in a finally — which is correct right up until the
+     * await in between never settles. A Firebase read or write does not fail
+     * when the connection cannot be established: the SDK queues it and retries
+     * for as long as the page is open, so the promise stays pending, the
+     * finally never runs, and the app sits on "Syncing..." forever with
+     * nothing on screen to say why. Several writes are also fired without
+     * await during load, so any one of them can raise the overlay again after
+     * loadData has already lowered it.
+     *
+     * The watchdog makes that state impossible to stay in. Whatever raised the
+     * overlay, it comes down, and the person is told the connection is the
+     * problem rather than being left to guess. It does not cancel the
+     * operation: the SDK keeps retrying and a write still lands on reconnect,
+     * which is the behaviour we want. It only stops the UI lying about it. */
+    const LOADING_TIMEOUT_MS = 20000;
+    let _loadingWatchdog = null;
     function showLoading() {
-      if (_db) document.getElementById('loadingOverlay').classList.remove('hidden');
+      if (!_db) return;
+      document.getElementById('loadingOverlay').classList.remove('hidden');
+      clearTimeout(_loadingWatchdog);
+      _loadingWatchdog = setTimeout(() => {
+        document.getElementById('loadingOverlay').classList.add('hidden');
+        showToast("Can't reach the database — check your connection. Nothing was lost; it'll sync when you're back.", 'error');
+      }, LOADING_TIMEOUT_MS);
     }
     function hideLoading() {
+      clearTimeout(_loadingWatchdog);
+      _loadingWatchdog = null;
       document.getElementById('loadingOverlay').classList.add('hidden');
     }
     // Save Functions
@@ -8970,7 +8996,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-22.2';
+    const FF_BUILD = '2026-12-22.3';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
