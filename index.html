@@ -1545,7 +1545,18 @@
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
-      authDomain:        "flowfinance-192b1.firebaseapp.com",
+      /* Was flowfinance-192b1.firebaseapp.com. Google sign-in then had to
+       * hop to a different origin to finish, and on an iPhone that is fatal:
+       * a Home Screen app keeps same-origin pages inside itself but hands
+       * anything cross-origin to a separate in-app browser, which cannot see
+       * the sessionStorage the app wrote before the hop. The sign-in came
+       * back with "missing initial state" every time.
+       *
+       * Firebase's own sign-in helper is served from /__/auth/ here instead,
+       * so the whole exchange stays on this domain. Those files are Google's
+       * and are copied, not written: re-download them when sign-in misbehaves
+       * after an SDK update. */
+      authDomain:        "flowfinance.solutions",
       databaseURL:       "https://flowfinance-192b1-default-rtdb.asia-southeast1.firebasedatabase.app",
       projectId:        "flowfinance-192b1",
       storageBucket:    "flowfinance-192b1.firebasestorage.app",
@@ -8996,7 +9007,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-22.3';
+    const FF_BUILD = '2026-12-22.4';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {

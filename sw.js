@@ -16,7 +16,7 @@
  * depends on remembering to.
  */
 
-const CACHE_VERSION = 'v40';
+const CACHE_VERSION = 'v41';
 const CACHE_NAME = `flowfinance-${CACHE_VERSION}`;
 
 // Only genuinely static things belong here. index.html deliberately does not:
@@ -72,6 +72,15 @@ self.addEventListener('fetch', event => {
       url.hostname.includes('firebasedatabase') ||
       url.hostname.includes('firebaseio') ||
       url.hostname.includes('google')) {
+    return;
+  }
+
+  /* Firebase's sign-in helper, served from this domain so that Google
+   * sign-in never leaves it. Being same-origin, it would otherwise fall to
+   * the cache-first branch at the bottom and be stored — and a cached OAuth
+   * handler is a sign-in that replays yesterday's state. Sign-in traffic is
+   * never cacheable, whoever is serving it, so step aside here too. */
+  if (url.pathname.startsWith('/__/')) {
     return;
   }
 
