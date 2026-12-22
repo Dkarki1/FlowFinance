@@ -3205,6 +3205,81 @@
       };
       reader.readAsText(file);
     }
+
+    /* Start Fresh — wipe the app's own data back to an empty account.
+     *
+     * Built for the move off the draft data the app was developed against.
+     * resetState() already defines what "empty" means for every field, so
+     * this calls it rather than keeping a second list that would drift from
+     * it the next time a field is added.
+     *
+     * Three things make an irreversible, total wipe safe enough to ship:
+     * a backup is downloaded first and the wipe is abandoned if it fails,
+     * the typed word defeats a mis-tap, and Rangan's own nodes are left
+     * alone — agentLogs and cfoMemory are written by the backend, and
+     * clearing them from here would delete notes the bot still relies on. */
+    async function startFresh() {
+      const typed = (document.getElementById('freshConfirm') || {}).value || '';
+      if (typed.trim().toUpperCase() !== 'ERASE') {
+        showToast('Type ERASE in the box to confirm', 'error');
+        return;
+      }
+      if (!confirm(
+        'Erase all data and start fresh?\n\n' +
+        'Transactions, bills, debts, goals, assets, super, budgets and history ' +
+        'will be permanently deleted. A backup downloads first.\n\n' +
+        'This cannot be undone from inside the app.'
+      )) return;
+
+      // The backup is the only way back, so a failure here stops the wipe.
+      try {
+        backupAllData();
+      } catch (e) {
+        console.error('Pre-wipe backup failed:', e);
+        showToast("Backup failed — nothing was erased. Try again.", 'error');
+        return;
+      }
+
+      showLoading();
+      try {
+        resetState();
+        /* resetState() has just put the empty default in every variable it
+         * owns, so the values below are read back out of it rather than
+         * written out a second time here. Add a field to resetState() and it
+         * clears correctly with no change needed in this function.
+         *
+         * The four after the blank line are the ones resetState() does not
+         * cover, because it exists to stop one account's data reaching the
+         * next login and these are not loaded that way. themeMode is left
+         * out on purpose: a display preference is not data, and clearing it
+         * only makes the app open in the wrong theme. */
+        const EMPTY = {
+          income, variableIncome, transactions, debts, bills, budgets, assets,
+          checklistDone, debtMethod, goals, goalContributions, netWorthHistory,
+          txTemplates, superData, debtMilestones, savingsRateHistory,
+          netWorthMilestones, paydayChecklistDone, household, bnplPlans,
+          incomeRules,
+
+          creditScores: [], accounts: [], pendingConfirmations: {}, cfoSnapshot: null
+        };
+        const results = await Promise.all(
+          Object.entries(EMPTY).map(([k, v]) => fbSet(k, v))
+        );
+        // The in-memory copies of the four above are reset too, so the screen
+        // and the database agree without waiting for a reload.
+        creditScores = []; accounts = []; pendingConfirmations = {}; cfoSnapshot = null;
+        const failed = results.filter(r => r === false).length;
+        document.getElementById('freshConfirm').value = '';
+        if (failed) {
+          showToast(`${failed} item${failed === 1 ? '' : 's'} didn't clear — reload and try again`, 'error');
+        } else {
+          showToast('✓ Cleared. The app is empty — add your real numbers.', 'success');
+        }
+      } finally {
+        hideLoading();
+        renderAll();
+      }
+    }
     // Render Header
     function renderHeader() {
       document.getElementById('headerNetWorth').textContent = AUD(netWorth());
@@ -7173,6 +7248,15 @@
           </div>
         </div>
         <div class="card">
+          <h2>Start Fresh</h2>
+          <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Erase every transaction, bill, debt, goal, asset, budget and all history, leaving an empty account to enter your real numbers into. A full backup downloads first, and it is the only way back — nothing here can be undone from inside the app.</p>
+          <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Your login and Rangan's own notes are kept.</p>
+          <div style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="freshConfirm" placeholder="Type ERASE" autocomplete="off" style="max-width:160px;">
+            <button class="btn-danger" onclick="startFresh()">Erase and Start Fresh</button>
+          </div>
+        </div>
+        <div class="card">
           <h2>Monthly Summary Report</h2>
           <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Generate a summary of this month you can copy and save.</p>
           <button class="btn-primary" onclick="generateReport()">Generate Report</button>
@@ -8886,7 +8970,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-22.1';
+    const FF_BUILD = '2026-12-22.2';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
