@@ -3115,12 +3115,21 @@
     }
     // Full Backup / Restore
     function backupAllData() {
+      /* This said "everything" and meant it for version 1, but seven things
+       * the app saves were added later and never made it in: credit scores,
+       * household, BNPL plans, income rules, accounts, the theme and pending
+       * confirmations. A backup that silently drops data is worse than none,
+       * because it is trusted right before a wipe. Version 2 is the full set
+       * of keys the app reads at login. Version 1 files still restore: the
+       * restore reads each key only if it is present. */
       const backup = {
-        _meta: { app: 'FlowFinance', exportedAt: new Date().toISOString(), version: 1 },
+        _meta: { app: 'FlowFinance', exportedAt: new Date().toISOString(), version: 2 },
         income, variableIncome, transactions, debts, bills, budgets, assets,
         checklistDone, debtMethod, goals, goalContributions, netWorthHistory,
         txTemplates, superData, debtMilestones, savingsRateHistory, darkMode,
-        netWorthMilestones, paydayChecklistDone
+        netWorthMilestones, paydayChecklistDone,
+        creditScores, household, bnplPlans, incomeRules, accounts,
+        pendingConfirmations, themeMode
       };
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -3161,6 +3170,16 @@
           if (typeof data.darkMode === 'boolean') { darkMode = data.darkMode; applyDarkMode(); }
           if (data.netWorthMilestones) netWorthMilestones = data.netWorthMilestones;
           if (data.paydayChecklistDone) paydayChecklistDone = data.paydayChecklistDone;
+          /* Version 2 keys. Guarded the same way as the rest, so a version 1
+           * file restores exactly as it did before and simply leaves these
+           * alone rather than blanking them. */
+          if (Array.isArray(data.creditScores)) creditScores = data.creditScores.filter(Boolean);
+          if (data.household) household = data.household;
+          if (Array.isArray(data.bnplPlans)) bnplPlans = data.bnplPlans;
+          if (data.incomeRules) incomeRules = data.incomeRules;
+          if (Array.isArray(data.accounts)) accounts = data.accounts;
+          if (data.pendingConfirmations) pendingConfirmations = data.pendingConfirmations;
+          if (data.themeMode) themeMode = data.themeMode;
           initialDebt = debts.reduce((s, d) => s + (d.balance || 0), 0);
           showLoading();
           await Promise.all([
@@ -3168,7 +3187,12 @@
             saveBudgets(), saveAssets(), saveChecklistDone(), saveDebtMethod(),
             saveGoals(), saveGoalContributions(), saveNetWorthHistory(), saveTxTemplates(),
             saveSuperData(), saveDebtMilestones(), saveSavingsRateHistory(), saveDarkMode(),
-            saveNetWorthMilestones(), savePaydayChecklistDone()
+            saveNetWorthMilestones(), savePaydayChecklistDone(),
+            // No named savers exist for these four; the app writes them with
+            // fbSet at their point of use, so the restore does the same.
+            fbSet('creditScores', creditScores), fbSet('accounts', accounts),
+            fbSet('pendingConfirmations', pendingConfirmations),
+            saveHousehold(), saveBnplPlans(), saveIncomeRules(), saveThemeMode()
           ]);
           hideLoading();
           document.getElementById('restoreFile').value = '';
@@ -7138,7 +7162,7 @@
         </div>
         <div class="card">
           <h2>Backup &amp; Restore</h2>
-          <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Download everything — transactions, bills, debts, goals, assets, templates, and settings — as one file, or restore from a previous backup.</p>
+          <p class="text-muted" style="font-size:13px;margin-bottom:1rem;">Download everything — transactions, bills, debts, goals, assets, super, credit scores, household, BNPL plans, templates, and settings — as one file, or restore from a previous backup.</p>
           <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1.5rem;">
             <button class="btn-primary" onclick="backupAllData()">Download Full Backup</button>
           </div>
@@ -8862,7 +8886,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-18.1';
+    const FF_BUILD = '2026-12-22.1';
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
