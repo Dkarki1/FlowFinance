@@ -1578,7 +1578,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.6';
+    const FF_BUILD = '2027-01-01.7';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2093,6 +2093,24 @@
       }
     });
 
+    /* Uncaught errors, kept for the diagnostics. A render that throws leaves
+     * the previous paint on screen — which during startup is the skeletons —
+     * and says nothing anywhere the phone can show. Several hours went into
+     * telling that apart from a load that simply never finished. */
+    const _jsErrors = [];
+    window.addEventListener('error', (e) => {
+      if (_jsErrors.length < 6) {
+        _jsErrors.push((e.message || 'error') + ' @' +
+          String(e.filename || '').split('/').pop() + ':' + e.lineno);
+      }
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      if (_jsErrors.length < 6) {
+        const r = e.reason;
+        _jsErrors.push('unhandled: ' + ((r && (r.code || r.message)) || String(r)).slice(0, 120));
+      }
+    });
+
     const LOADING_SLOW_MS = 8000;
     const LOADING_TIMEOUT_MS = 20000;
     let _loadingSlow = null, _loadingWatchdog = null;
@@ -2204,6 +2222,8 @@
        * blocking the long-poll that made the whole app unusable. A check
        * that runs before the thing it checks is worse than no check. */
       L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
+      L.push('js errors: ' + (_jsErrors.length ? _jsErrors.join(' | ') : 'none'));
+      L.push('appLoading: ' + appLoading);
 
       return L.join('\n');
     }
@@ -2269,9 +2289,20 @@
 
     /* The escape hatch. The app is left on screen with whatever did load, so
      * the figures may be incomplete — say so plainly rather than let them be
-     * read as real. */
+     * read as real.
+     *
+     * It has to clear appLoading itself. Taking the overlay away is only half
+     * of leaving: init() sets that flag before the first paint and clears it
+     * after loadData() returns, so while a load is still hanging the flag is
+     * still set and renderMain() draws shimmer placeholders. Hiding the
+     * overlay on its own therefore revealed a screen of grey blocks that
+     * never resolved — a worse dead end than the spinner it replaced, since
+     * at least the spinner admitted it was waiting. */
     function escapeLoading() {
       hideLoading();
+      appLoading = false;
+      renderTabs();
+      renderAll();
       showToast("Working offline \u2014 what's on screen may be out of date. Reload once you're back online.", 'error');
     }
     // Save Functions
