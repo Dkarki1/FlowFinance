@@ -26,6 +26,16 @@
     cannot post your ledger or your ID token to an address of its choosing,
     object-src and base-uri close two other routes, and the script-src host
     list means only these four origins can load code at all.
+
+    frame-src needs 'self'. Firebase Auth keeps a hidden iframe at
+    <authDomain>/__/auth/iframe to hold the signed-in session, and since
+    authDomain became this domain that iframe is same-origin. frame-src does
+    not inherit from default-src and 'self' is not implied, so leaving it out
+    blocked the iframe outright — auth never finished starting, the database
+    client sat waiting for a token that never came, and every .get() hung
+    rather than failing. That is an app stuck on "Syncing..." forever, with
+    nothing in the UI to say why. Do not remove 'self' while authDomain
+    points here.
   -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
@@ -34,7 +44,7 @@
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data:;
     connect-src 'self' https://*.firebasedatabase.app wss://*.firebasedatabase.app https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.gstatic.com;
-    frame-src https://flowfinance-192b1.firebaseapp.com https://apis.google.com;
+    frame-src 'self' https://flowfinance-192b1.firebaseapp.com https://apis.google.com;
     object-src 'none';
     base-uri 'none';
     form-action 'none';
@@ -1555,7 +1565,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.1';
+    const FF_BUILD = '2027-01-01.2';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
