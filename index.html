@@ -1539,9 +1539,23 @@
   <!-- Loading Overlay -->
   <div class="loading hidden" id="loadingOverlay" role="status">
     <div class="spinner"></div>
-    <div>Syncing...</div>
+    <div id="loadingTitle">Syncing...</div>
+    <!-- Empty until the sync is slow enough to be worth explaining. Twice now
+         this screen has been reported as "stuck" with no way to tell from here
+         which build was running or how far it got, so it says both itself. -->
+    <div id="loadingNote" style="max-width:280px;text-align:center;line-height:1.5;"></div>
+    <div id="loadingActions" class="hidden" style="gap:0.5rem;flex-wrap:wrap;justify-content:center;">
+      <button class="btn-secondary btn-small" onclick="location.reload()">Retry</button>
+      <button class="btn-secondary btn-small" onclick="escapeLoading()">Continue without syncing</button>
+    </div>
+    <div id="loadingBuild" style="font-size:11px;opacity:0.55;"></div>
   </div>
   <script>
+    /* Declared first so everything below can read it, the loading overlay
+     * included. It sat at the foot of this script until a stuck sync screen
+     * had to be diagnosed twice from the other side of the country with no
+     * way to know which build was on the phone. */
+    const FF_BUILD = '2027-01-01.1';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2035,21 +2049,61 @@
      * problem rather than being left to guess. It does not cancel the
      * operation: the SDK keeps retrying and a write still lands on reconnect,
      * which is the behaviour we want. It only stops the UI lying about it. */
+    /* The first watchdog hid the overlay after 20s and raised a toast. That
+     * stopped the infinite spinner, but it was still the wrong thing to show:
+     * an empty app with every figure at zero, which reads as "my data is
+     * gone" rather than "the database is unreachable". The toast is also the
+     * easiest thing on screen to miss, and on a phone it's gone in seconds.
+     *
+     * So the overlay now stays up and explains itself instead. It says which
+     * build is running, admits when it is taking too long, and always offers
+     * a way out. Nothing here retries or cancels anything: the SDK keeps its
+     * own queue and a write still lands on reconnect. This only stops the
+     * screen being a dead end with nothing to report. */
+    const LOADING_SLOW_MS = 8000;
     const LOADING_TIMEOUT_MS = 20000;
-    let _loadingWatchdog = null;
+    let _loadingSlow = null, _loadingWatchdog = null;
+
+    function _loadingEl(id) { return document.getElementById(id); }
+
     function showLoading() {
       if (!_db) return;
-      document.getElementById('loadingOverlay').classList.remove('hidden');
+      const note = _loadingEl('loadingNote');
+      const actions = _loadingEl('loadingActions');
+      _loadingEl('loadingOverlay').classList.remove('hidden');
+      _loadingEl('loadingTitle').textContent = 'Syncing...';
+      note.textContent = '';
+      actions.classList.add('hidden');
+      // Known at this point even though FF_BUILD is declared further down, and
+      // the one fact that has been impossible to get off the phone so far.
+      try { _loadingEl('loadingBuild').textContent = 'Build ' + FF_BUILD; } catch (e) {}
+
+      clearTimeout(_loadingSlow);
       clearTimeout(_loadingWatchdog);
+      _loadingSlow = setTimeout(() => {
+        note.textContent = 'Taking longer than usual\u2026';
+      }, LOADING_SLOW_MS);
       _loadingWatchdog = setTimeout(() => {
-        document.getElementById('loadingOverlay').classList.add('hidden');
-        showToast("Can't reach the database — check your connection. Nothing was lost; it'll sync when you're back.", 'error');
+        _loadingEl('loadingTitle').textContent = "Can't reach the database";
+        note.textContent = "Your data is safe and still stored \u2014 this device just can't get to it right now. It'll sync when the connection is back.";
+        actions.classList.remove('hidden');
+        actions.style.display = 'flex';
       }, LOADING_TIMEOUT_MS);
     }
+
     function hideLoading() {
+      clearTimeout(_loadingSlow);
       clearTimeout(_loadingWatchdog);
-      _loadingWatchdog = null;
-      document.getElementById('loadingOverlay').classList.add('hidden');
+      _loadingSlow = _loadingWatchdog = null;
+      _loadingEl('loadingOverlay').classList.add('hidden');
+    }
+
+    /* The escape hatch. The app is left on screen with whatever did load, so
+     * the figures may be incomplete — say so plainly rather than let them be
+     * read as real. */
+    function escapeLoading() {
+      hideLoading();
+      showToast("Working offline \u2014 what's on screen may be out of date. Reload once you're back online.", 'error');
     }
     // Save Functions
     async function saveIncome() { await fbSet('income', income); renderAll(); }
@@ -9007,7 +9061,9 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
      * takes control it reloads once — skipWaiting hands over the worker, but
      * the HTML already parsed stays on screen until something reloads it.
      * ══════════════════════════════════════════════════════════════════ */
-    const FF_BUILD = '2026-12-22.4';
+    // FF_BUILD is declared at the top of this script now: the loading overlay
+    // reads it, and it used to sit below that in the temporal dead zone, so
+    // the one screen that most needed to report its build never could.
     if ('serviceWorker' in navigator) {
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
