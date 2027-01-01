@@ -1567,7 +1567,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.4';
+    const FF_BUILD = '2027-01-01.5';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2157,6 +2157,37 @@
           fetch(firebaseConfig.databaseURL + '/.json', { cache: 'no-store' }), 8000);
         L.push('db http: ' + r.status + ' in ' + (Date.now() - t0) + 'ms (401 = healthy)');
       } catch (e) { L.push('db http: ' + (e.message || e)); }
+
+      /* The handshake itself, in the SDK's own words.
+       *
+       * Everything above says what did not happen, never why. This signed-in
+       * client cannot open a connection that the same page opens fine when
+       * signed out, so the interesting moment is the exchange right after the
+       * token is presented — and only the SDK's own log shows it.
+       *
+       * goOffline/goOnline forces that exchange to happen now rather than
+       * waiting on a backoff timer that may be minutes long.
+       *
+       * The handshake carries the ID token in clear text, and this output is
+       * meant to be copied and pasted to someone. Anything shaped like a JWT
+       * is replaced before it is ever shown: a diagnostic must not be the
+       * thing that leaks the session it is diagnosing. */
+      try {
+        const raw = [];
+        firebase.database.enableLogging((m) => { if (raw.length < 60) raw.push(String(m)); });
+        try { _db.goOffline(); _db.goOnline(); } catch (e) {}
+        await new Promise((r) => setTimeout(r, 6000));
+        firebase.database.enableLogging(false);
+
+        const clean = raw
+          .map((s) => s
+            .replace(/eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*/g, '<TOKEN REDACTED>')
+            .replace(/("cred"\s*:\s*")[^"]*/g, '$1<TOKEN REDACTED>')
+            .slice(0, 160))
+          .filter((s) => /auth|error|denied|reject|disconnect|handshake|connect|close|fail|warn/i.test(s));
+
+        L.push('db log: ' + (clean.length ? '\n  ' + clean.slice(-8).join('\n  ') : 'nothing logged'));
+      } catch (e) { L.push('db log: ' + (e.message || e)); }
 
       return L.join('\n');
     }
