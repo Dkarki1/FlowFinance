@@ -1567,7 +1567,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.3';
+    const FF_BUILD = '2027-01-01.4';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2130,6 +2130,34 @@
         } catch (e) { L.push('read income: ' + (e.code || e.message)); }
       }
       L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
+
+      /* connected:false with a working token means plain HTTPS succeeds while
+       * the database transport does not. These three separate the remaining
+       * causes, which nothing above can tell apart:
+       *
+       *   db http 401 fast + connected false -> the host is reachable, so the
+       *     websocket or the long-poll is being stopped, not the network;
+       *   db http hangs or errors -> the host itself is unreachable from this
+       *     device (a VPN, Private Relay, a content blocker, the carrier);
+       *   a stale worker or an old cache -> this device is still running code
+       *     that proxied database traffic, which is what broke it originally.
+       *
+       * The fetch is deliberately unauthenticated: 401 is the healthy answer
+       * and no token goes near a URL. */
+      const sw = navigator.serviceWorker;
+      L.push('sw: ' + (sw && sw.controller
+        ? sw.controller.scriptURL.replace(location.origin, '') + ' (' + sw.controller.state + ')'
+        : 'none'));
+      try { L.push('caches: ' + ((await caches.keys()).join(', ') || 'none')); }
+      catch (e) { L.push('caches: ' + e.message); }
+
+      const t0 = Date.now();
+      try {
+        const r = await _raceProbe(
+          fetch(firebaseConfig.databaseURL + '/.json', { cache: 'no-store' }), 8000);
+        L.push('db http: ' + r.status + ' in ' + (Date.now() - t0) + 'ms (401 = healthy)');
+      } catch (e) { L.push('db http: ' + (e.message || e)); }
+
       return L.join('\n');
     }
 
