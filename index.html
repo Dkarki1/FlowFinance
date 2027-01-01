@@ -1558,6 +1558,8 @@
       <button class="btn-secondary btn-small" onclick="location.reload()">Retry</button>
       <button class="btn-secondary btn-small" onclick="escapeLoading()">Continue without syncing</button>
     </div>
+    <pre id="loadingDiag" class="hidden" style="font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.6;text-align:left;white-space:pre-wrap;word-break:break-word;max-width:320px;margin:0;padding:0.75rem;border-radius:8px;background:var(--surface,rgba(127,127,127,0.12));"></pre>
+    <button id="loadingCopy" class="btn-secondary btn-small hidden" onclick="copyDiagnostics()">Copy details</button>
     <div id="loadingBuild" style="font-size:11px;opacity:0.55;"></div>
   </div>
   <script>
@@ -1565,7 +1567,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.2';
+    const FF_BUILD = '2027-01-01.3';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2070,11 +2072,66 @@
      * a way out. Nothing here retries or cancels anything: the SDK keeps its
      * own queue and a write still lands on reconnect. This only stops the
      * screen being a dead end with nothing to report. */
+    /* Anything the browser refuses under the CSP, kept from the first moment
+     * of the page. One of these blocked the auth iframe for a week and left
+     * no trace anywhere a phone could show it. */
+    const _cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (_cspViolations.length < 6) {
+        _cspViolations.push(e.violatedDirective + ' blocked ' + e.blockedURI);
+      }
+    });
+
     const LOADING_SLOW_MS = 8000;
     const LOADING_TIMEOUT_MS = 20000;
     let _loadingSlow = null, _loadingWatchdog = null;
 
     function _loadingEl(id) { return document.getElementById(id); }
+
+    /* What actually failed.
+     *
+     * "Can't reach the database" is true but useless: the server can be
+     * healthy, the connection open and reads still hang, which is exactly
+     * what happened here. Each probe is raced against its own timeout,
+     * because the whole point is that these calls can hang rather than fail,
+     * and a diagnostic that hangs tells you nothing.
+     *
+     * No account identifier goes in here beyond a short prefix — enough to
+     * tell "signed in as someone" from "signed in as nobody", which is the
+     * only thing the answer turns on. */
+    function _raceProbe(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('hung >' + (ms / 1000) + 's')), ms))
+      ]);
+    }
+
+    async function collectDiagnostics() {
+      const L = [];
+      L.push('build ' + FF_BUILD);
+      L.push('online: ' + navigator.onLine);
+      L.push('signed in: ' + (currentUser ? 'yes (' + String(currentUser.uid).slice(0, 6) + '…)' : 'NO'));
+      L.push('provider: ' + (currentUser && currentUser.providerData && currentUser.providerData[0]
+        ? currentUser.providerData[0].providerId : 'n/a'));
+
+      if (currentUser) {
+        try { await _raceProbe(currentUser.getIdToken(true), 8000); L.push('token: ok'); }
+        catch (e) { L.push('token: ' + (e.code || e.message)); }
+      }
+      try {
+        const snap = await _raceProbe(_db.ref('.info/connected').once('value'), 8000);
+        L.push('connected: ' + snap.val());
+      } catch (e) { L.push('connected: ' + (e.code || e.message)); }
+
+      if (currentUser) {
+        try {
+          await _raceProbe(_db.ref('flowfinance/users/' + currentUser.uid + '/income').get(), 10000);
+          L.push('read income: ok');
+        } catch (e) { L.push('read income: ' + (e.code || e.message)); }
+      }
+      L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
+      return L.join('\n');
+    }
 
     function showLoading() {
       if (!_db) return;
@@ -2093,18 +2150,45 @@
       _loadingSlow = setTimeout(() => {
         note.textContent = 'Taking longer than usual\u2026';
       }, LOADING_SLOW_MS);
-      _loadingWatchdog = setTimeout(() => {
+      _loadingWatchdog = setTimeout(async () => {
         _loadingEl('loadingTitle').textContent = "Can't reach the database";
         note.textContent = "Your data is safe and still stored \u2014 this device just can't get to it right now. It'll sync when the connection is back.";
         actions.classList.remove('hidden');
         actions.style.display = 'flex';
+
+        // Work out why, on the device, and put it on the screen. The probes
+        // take up to ~26s worst case; the message above already stands, so
+        // nothing waits on this.
+        const diag = _loadingEl('loadingDiag');
+        diag.textContent = 'Checking what failed\u2026';
+        diag.classList.remove('hidden');
+        let report;
+        try { report = await collectDiagnostics(); }
+        catch (e) { report = 'diagnostics failed: ' + (e && e.message); }
+        _loadingDiagText = report;
+        diag.textContent = report;
+        _loadingEl('loadingCopy').classList.remove('hidden');
       }, LOADING_TIMEOUT_MS);
+    }
+
+    let _loadingDiagText = '';
+    function copyDiagnostics() {
+      const done = () => showToast('Diagnostics copied \u2014 paste them to Claude', 'success');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(_loadingDiagText).then(done, () => {
+          showToast('Couldn\u2019t copy \u2014 screenshot the text instead', 'error');
+        });
+      } else {
+        showToast('Couldn\u2019t copy \u2014 screenshot the text instead', 'error');
+      }
     }
 
     function hideLoading() {
       clearTimeout(_loadingSlow);
       clearTimeout(_loadingWatchdog);
       _loadingSlow = _loadingWatchdog = null;
+      _loadingEl('loadingDiag').classList.add('hidden');
+      _loadingEl('loadingCopy').classList.add('hidden');
       _loadingEl('loadingOverlay').classList.add('hidden');
     }
 
