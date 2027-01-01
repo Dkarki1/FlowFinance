@@ -25,7 +25,18 @@
     escaping in h() is. What it does buy: connect-src means injected script
     cannot post your ledger or your ID token to an address of its choosing,
     object-src and base-uri close two other routes, and the script-src host
-    list means only these four origins can load code at all.
+    list means only these origins can load code at all.
+
+    script-src needs the database host. The realtime database prefers a
+    websocket, but where one cannot be opened it falls back to long-polling,
+    and that transport is not XHR — it injects a script element pointing at
+    the database host's /.lp endpoint. connect-src covers the websocket
+    and nothing else, so the fallback was blocked outright: "Long-poll script
+    failed to load", then "Realtime connection failed", then every read
+    hanging forever with no error. Desktop browsers got the websocket and
+    never noticed; the phone fell back and could not load at all. The host
+    already holds every byte of this app's data and is already trusted in
+    connect-src, so naming it here grants nothing new.
 
     frame-src needs 'self'. Firebase Auth keeps a hidden iframe at
     <authDomain>/__/auth/iframe to hold the signed-in session, and since
@@ -39,7 +50,7 @@
   -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://www.gstatic.com https://apis.google.com;
+    script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://www.gstatic.com https://apis.google.com https://*.firebasedatabase.app;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data:;
@@ -1567,7 +1578,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.5';
+    const FF_BUILD = '2027-01-01.6';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -2129,8 +2140,6 @@
           L.push('read income: ok');
         } catch (e) { L.push('read income: ' + (e.code || e.message)); }
       }
-      L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
-
       /* connected:false with a working token means plain HTTPS succeeds while
        * the database transport does not. These three separate the remaining
        * causes, which nothing above can tell apart:
@@ -2188,6 +2197,13 @@
 
         L.push('db log: ' + (clean.length ? '\n  ' + clean.slice(-8).join('\n  ') : 'nothing logged'));
       } catch (e) { L.push('db log: ' + (e.message || e)); }
+
+      /* Last, not earlier. This line used to sit above the probes, so it
+       * reported the violations from page load only and missed the one the
+       * forced handshake caused -- it printed "none" while script-src was
+       * blocking the long-poll that made the whole app unusable. A check
+       * that runs before the thing it checks is worse than no check. */
+      L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
 
       return L.join('\n');
     }
