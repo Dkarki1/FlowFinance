@@ -2143,6 +2143,24 @@
       }
     });
 
+    /* Uncaught errors, kept for the diagnostics. A render that throws leaves
+     * the previous paint on screen — which during startup is the skeletons —
+     * and says nothing anywhere the phone can show. Several hours went into
+     * telling that apart from a load that simply never finished. */
+    const _jsErrors = [];
+    window.addEventListener('error', (e) => {
+      if (_jsErrors.length < 6) {
+        _jsErrors.push((e.message || 'error') + ' @' +
+          String(e.filename || '').split('/').pop() + ':' + e.lineno);
+      }
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      if (_jsErrors.length < 6) {
+        const r = e.reason;
+        _jsErrors.push('unhandled: ' + ((r && (r.code || r.message)) || String(r)).slice(0, 120));
+      }
+    });
+
     const LOADING_SLOW_MS = 8000;
     const LOADING_TIMEOUT_MS = 20000;
     let _loadingSlow = null, _loadingWatchdog = null;
@@ -2254,6 +2272,8 @@
        * blocking the long-poll that made the whole app unusable. A check
        * that runs before the thing it checks is worse than no check. */
       L.push('csp: ' + (_cspViolations.length ? _cspViolations.join(' | ') : 'none'));
+      L.push('js errors: ' + (_jsErrors.length ? _jsErrors.join(' | ') : 'none'));
+      L.push('appLoading: ' + appLoading);
 
       return L.join('\n');
     }
