@@ -1271,6 +1271,19 @@
   .skel-chip  { height: 34px; flex: 1; border-radius: var(--r-full); }
   .skel-card  { height: 132px; border-radius: var(--r2); }
 
+  /* Stale-data banner. Not a toast: a toast goes away, and the reason this
+   * exists is that the figures stay wrong until the page is reloaded. */
+  #staleBanner {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--s3); flex-wrap: wrap;
+    margin: var(--s3) var(--s4) 0;
+    padding: var(--s3) var(--s4);
+    border: 1px solid var(--danger, #FF3B30);
+    border-radius: var(--r2);
+    font-size: 13px; line-height: 1.5;
+  }
+  #staleBanner.hidden { display: none; }
+
   /* ── auth ────────────────────────────────────────────────────────────── */
   #authScreen {
     position: fixed; inset: 0;
@@ -1555,6 +1568,11 @@
   </header>
   <!-- Navigation -->
   <nav class="tabs" id="tabNav" aria-label="Main"></nav>
+  <!-- Shown only when a load finished without all of its data. -->
+  <div id="staleBanner" class="hidden" role="alert">
+    <span>Some data didn&rsquo;t load. Figures below may be incomplete.</span>
+    <button class="btn-secondary btn-small" onclick="location.reload()">Retry</button>
+  </div>
   <!-- Main Content -->
   <main id="mainContent" tabindex="-1"></main>
   <!-- Loading Overlay -->
@@ -1578,7 +1596,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-01.6';
+    const FF_BUILD = '2027-01-02.1';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -1611,13 +1629,22 @@
     } catch (e) {
       console.error('Firebase init error:', e);
     }
+    /* A failed read returns null, exactly like an empty node. _readFailed is
+     * what tells the two apart. loadIncomplete stays true from the start of a
+     * load until every read has answered, and while it is true nothing may be
+     * written: saves replace a whole node, so saving from a blank or partial
+     * screen would overwrite the real ledger with whatever little is on it. */
+    let _readFailed = false;
+    let loadIncomplete = true;
+
     async function fbGet(key) {
       if (!_db || !currentUser) return null;
       try {
         const snapshot = await _db.ref(`flowfinance/users/${currentUser.uid}/${key}`).get();
         return snapshot.val();
       } catch (e) {
-        console.error('Firebase get error:', e);
+        console.error('Firebase get error:', key, e);
+        _readFailed = true;
         return null;
       }
     }
@@ -1637,6 +1664,10 @@
      */
     async function fbSet(key, data) {
       if (!_db || !currentUser) return false;
+      if (loadIncomplete) {
+        showToast("Not saved \u2014 your data hasn't finished loading. Reload, then try again.", 'error');
+        return false;
+      }
       try {
         showLoading();
         await _db.ref(`flowfinance/users/${currentUser.uid}/${key}`).set(data);
@@ -2272,7 +2303,28 @@
      * read as real. */
     function escapeLoading() {
       hideLoading();
+      /* Hiding the overlay was the whole of this function, and it left the
+       * app on skeletons: loadData() was still waiting on reads that would
+       * never answer, so appLoading stayed true and nothing ever repainted
+       * the content. Pressing the escape hatch looked exactly like the hang
+       * it was meant to escape — the app opened, and nothing was showing.
+       *
+       * Clearing the flag and repainting is what makes it an escape. */
+      appLoading = false;
+      loadIncomplete = true;
+      setStaleBanner(true);
+      renderTabs();
+      renderAll();
       showToast("Working offline \u2014 what's on screen may be out of date. Reload once you're back online.", 'error');
+    }
+
+    /* The banner under the tab strip. An incomplete load used to be
+     * indistinguishable from a complete one: the same screen, the same
+     * figures, no mark on them. Money that might be missing has to say so. */
+    function setStaleBanner(show) {
+      const el = document.getElementById('staleBanner');
+      if (!el) return;
+      el.classList.toggle('hidden', !show);
     }
     // Save Functions
     async function saveIncome() { await fbSet('income', income); renderAll(); }
@@ -3288,6 +3340,8 @@
     async function loadData() {
       resetState();
       showLoading();
+      _readFailed = false;
+      loadIncomplete = true;
       try {
         /* These reads used to run one after another — 24 awaits, each its own
          * round trip. On a phone that is 24 × latency before the first card
@@ -3360,15 +3414,37 @@
         // debt in both those cases is exactly wrong. Debts live in Firebase;
         // an empty list is a fact to respect, not a gap to fill.
         if (!initialDebt) initialDebt = debts.reduce((s, d) => s + (d.balance || 0), 0);
-        // Record net worth for this month
-        recordNetWorthSnapshot();
-        recordSavingsRate();
-        checkDebtMilestones();
-        checkNetWorthMilestones();
+
+        /* These four don't just read state, they WRITE it back: a net worth
+         * snapshot for the month, a savings rate, and two milestone stamps.
+         *
+         * fbGet returns null for a read that failed, and every guard above is
+         * `if (got.x)`, so a failed load leaves the in-memory state at its
+         * empty defaults — balances zero, debts none. Running these on that
+         * state would overwrite this month's real net worth with 0 and stamp
+         * a "crossed $0" milestone, then show a toast celebrating it. The
+         * database would be wrong, not just the screen.
+         *
+         * So a load that lost any read records nothing. It displays what it
+         * got, says so in the banner, and writes none of it. */
+        loadIncomplete = _readFailed;
+        if (!loadIncomplete) {
+          // Record net worth for this month
+          recordNetWorthSnapshot();
+          recordSavingsRate();
+          checkDebtMilestones();
+          checkNetWorthMilestones();
+        }
       } catch (e) {
         console.error('Load error:', e);
+        loadIncomplete = true;
       } finally {
         hideLoading();
+        /* The flag is cleared here, not in init()'s finally alone. loadData is
+         * also called on a re-sign-in, where init() never runs again — the
+         * skeletons would have had nothing to clear them. */
+        appLoading = false;
+        setStaleBanner(loadIncomplete);
         renderAll();
         subscribeToRemoteTransactions();
       }
@@ -4566,6 +4642,7 @@
     function allCategories() {
       const set = new Set([...Object.keys(budgets || {}), 'Debt Payment', 'Insurance', 'Salary', 'Bonus', 'Other']);
       (transactions || []).forEach(t => { if (t && t.category) set.add(t.category); });
+      statementRows.forEach(r => { if (r.category) set.add(r.category); });
       return [...set].sort();
     }
     function expenseCategoryOptions(selected) {
@@ -8453,7 +8530,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
       // Money moving between people, and money sent home. Named first because
       // "KATWAL B" and "WORLDREMIT" would otherwise fall through to Other, and
       // together they are the largest non-debt flow on the account.
-      [/worldremit|western union|remitly|wise |moneygram|ria money/i, 'Family support'],
+      [/worldremit|western union|remitly|\bwise\b|moneygram|ria money/i, 'Family support'],
       [/katwal|sriparna|payback/i, 'Family support'],
       // Income.
       [/paywise|salary packaging|smartsalary|maxxia/i, 'Salary'],
@@ -8543,13 +8620,14 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
         return -1;
       };
 
-      let cDate = 0, cDesc = 1, cAmount = -1, cDebit = -1, cCredit = -1;
+      let cDate = 0, cDesc = 1, cAmount = -1, cDebit = -1, cCredit = -1, cCategory = -1;
       if (looksLikeHeader) {
         cDate = Math.max(0, idx('date', 'transaction date'));
         cDesc = Math.max(0, idx('description', 'narrative', 'particulars', 'details', 'transaction'));
         cAmount = idx('amount');
         cDebit = idx('debit', 'withdrawal');
         cCredit = idx('credit', 'deposit');
+        cCategory = header.indexOf('category'); // optional; beats the guess below
       }
 
       for (let i = looksLikeHeader ? 1 : 0; i < lines.length; i++) {
@@ -8586,7 +8664,8 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
         // quietly raised every income forecast. The description decides, the
         // same as it does for money going out, and an unrecognised credit
         // stays Other for a human to name rather than inventing a payslip.
-        const category = classifyStatementLine(description);
+        const given = cCategory !== -1 ? String(cells[cCategory] || '').trim() : '';
+        const category = given || classifyStatementLine(description);
         rows.push({
           date, description, amount,
           type: income ? 'income' : 'expense',
@@ -8652,6 +8731,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
     async function importStatement() {
       const chosen = statementRows.filter(r => r.include);
       if (!chosen.length) { showToast('Nothing ticked', 'error'); return; }
+      if (loadIncomplete) { showToast("Your data hasn't finished loading. Reload, then import.", 'error'); return; }
       const dupes = chosen.filter(r => r.logged).length;
       const warn = dupes ? `\n\n${dupes} of them look like they are already logged.` : '';
       if (!confirm(`Import ${chosen.length} transaction${chosen.length === 1 ? '' : 's'}?${warn}`)) return;
