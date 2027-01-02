@@ -1596,7 +1596,7 @@
      * included. It sat at the foot of this script until a stuck sync screen
      * had to be diagnosed twice from the other side of the country with no
      * way to know which build was on the phone. */
-    const FF_BUILD = '2027-01-02.1';
+    const FF_BUILD = '2027-01-02.2';
     // Firebase Setup
     const firebaseConfig = {
       apiKey:            "AIzaSyAUj7Cxfn0eBh98Q_2fQQSyBMnSgxJrrHI",
@@ -1718,6 +1718,8 @@
       subscribeRemote('transactions', asList, v => { transactions = v; }, () => transactions);
       subscribeRemote('debts', asList, v => { debts = v; }, () => debts);
       subscribeRemote('bills', asList, v => { bills = v; }, () => bills);
+      subscribeRemote('accounts', asList, v => { accounts = v; }, () => accounts);
+      subscribeRemote('savings', v => v || null, v => { savings = v; }, () => savings);
       subscribeRemote('budgets', v => v || {}, v => { budgets = v; }, () => budgets);
     }
 
@@ -1867,6 +1869,10 @@
     let budgets = {};
     let assets = [];
     let accounts = [];   // more than one bank account; see snapCash()
+    /* { amount, asOf, name, contribution, targetAmount } -- the node the bot
+     * writes on `savings 3000`. targetAmount is this app's own: a target typed
+     * by hand, absent when the three-month default applies. */
+    let savings = null;
     let goals = [];
     let txTemplates = [];
     let superData = { balance: 0, contributions: 0, freq: 'monthly', employerRate: 12, retirementAge: 67, currentAge: 30 };
@@ -2007,6 +2013,19 @@
     };
     const snapSavings = () => {
       const aside = setAsideAccounts();
+      /* The figure lives in two nodes: the bot writes `savings`, the account
+       * list holds its own. Editing here writes both, but texting the bot
+       * writes only the first, so the later reading wins. */
+      const told = savings && typeof savings.amount === 'number' ? savings : null;
+      const asideOn = aside.map(a => String(a.asOf || '')).sort().pop() || '';
+      if (told && aside.length < 2 && String(told.asOf || '') >= asideOn) {
+        // The snapshot adds standing deposits made since the reading, so it is
+        // the better figure for as long as it describes this same reading.
+        const ef = cfoSnapshot && cfoSnapshot.emergencyFund;
+        const sameReading = ef && ef.savingsAsOf === String(told.asOf || '').slice(0, 10)
+          && Number(ef.savingsRecordedAmount) === told.amount;
+        return sameReading ? Number(ef.currentSavings) || 0 : told.amount;
+      }
       if (aside.length) return aside.reduce((t, a) => t + (Number(a.amount) || 0), 0);
       return Number(cfoSnapshot && cfoSnapshot.emergencyFund && cfoSnapshot.emergencyFund.currentSavings) || 0;
     };
@@ -3297,6 +3316,67 @@
       showToast(kind ? `Filed as ${INCOME_KIND_LABEL[kind].toLowerCase()}` : 'Back to a guess', 'success');
     }
 
+    /**
+     * Saves the emergency fund: what is in it, and what it is aiming for.
+     *
+     * amount undefined leaves the balance alone; target undefined leaves the
+     * target alone, and null puts it back to three months of costs. The name
+     * and standing deposit in the same node belong to the bot and are kept.
+     */
+    async function saveSavings({ amount, target }) {
+      const next = { ...(savings || {}), updatedAt: new Date().toISOString() };
+      let nextAccounts = null;
+      if (amount !== undefined) {
+        const d = new Date();
+        const asOf = `${getMonthKey(d)}-${String(d.getDate()).padStart(2, '0')}`;
+        next.amount = amount;
+        next.asOf = asOf;
+        if (setAsideAccounts().length === 1) {
+          nextAccounts = accounts.map(a => a && a.setAside ? { ...a, amount, asOf } : a);
+        }
+      }
+      if (target === null) delete next.targetAmount;
+      else if (target !== undefined) next.targetAmount = target;
+
+      if (!await fbSet('savings', next)) return false;
+      savings = next;
+      if (nextAccounts) {
+        if (!await fbSet('accounts', nextAccounts)) return false;
+        accounts = nextAccounts;
+      }
+      // Redrawing closes "More detail", which would hide what was just changed.
+      const wasOpen = !!document.querySelector('details.more-detail[open]');
+      renderAll();
+      if (wasOpen) { const d = document.querySelector('details.more-detail'); if (d) d.open = true; }
+      showToast('Savings updated', 'success');
+      return true;
+    }
+
+    /** '' is null; anything that isn't zero or more is NaN. */
+    const moneyInput = (v) => {
+      const text = String(v ?? '').trim();
+      if (!text) return null;
+      const n = Number(text);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
+    };
+
+    async function saveSavingsForm() {
+      const amountEl = document.getElementById('savingsAmount');
+      const amount = amountEl ? moneyInput(amountEl.value) : undefined;
+      const target = moneyInput(document.getElementById('savingsTarget')?.value);
+      if (amount === null || Number.isNaN(amount)) { showToast('Enter how much is in the fund', 'error'); return; }
+      if (Number.isNaN(target) || target === 0) { showToast('Enter a target above 0, or leave it blank', 'error'); return; }
+      // An untouched balance is not a new reading, so its date stays put.
+      const changed = amount !== undefined && amount !== Math.round(snapSavings() * 100) / 100;
+      await saveSavings({ amount: changed ? amount : undefined, target });
+    }
+
+    async function updateSavingsAmount(value) {
+      const amount = moneyInput(value);
+      if (amount === null || Number.isNaN(amount)) { showToast('Enter an amount of 0 or more', 'error'); renderAll(); return; }
+      await saveSavings({ amount });
+    }
+
     async function saveHousehold() { await fbSet('household', household); renderAll(); }
     async function saveBnplPlans() { await fbSet('bnplPlans', bnplPlans); renderAll(); }
     async function saveIncomeRules() { await fbSet('incomeRules', incomeRules); renderAll(); }
@@ -3335,6 +3415,7 @@
       taxCustomIncome = null;
       netWorthMilestones = {};
       paydayChecklistDone = {};
+      savings = null;
     }
     // Load Data
     async function loadData() {
@@ -3359,7 +3440,7 @@
           'bills', 'budgets', 'assets', 'checklistDone', 'debtMethod', 'goals',
           'goalContributions', 'netWorthHistory', 'txTemplates', 'superData',
           'debtMilestones', 'savingsRateHistory', 'themeMode', 'darkMode',
-          'netWorthMilestones', 'paydayChecklistDone', 'cfoSnapshot', 'accounts',
+          'netWorthMilestones', 'paydayChecklistDone', 'cfoSnapshot', 'accounts', 'savings',
           'pendingConfirmations', 'household', 'bnplPlans', 'incomeRules'
         ];
         const values = await Promise.all(KEYS.map(k => fbGet(k)));
@@ -3375,6 +3456,7 @@
         if (got.budgets) budgets = got.budgets;
         if (got.assets) assets = Array.isArray(got.assets) ? got.assets : [];
         if (got.accounts) accounts = Array.isArray(got.accounts) ? got.accounts : Object.values(got.accounts || {});
+        savings = got.savings && typeof got.savings === 'object' ? got.savings : null;
         if (got.checklistDone) checklistDone = got.checklistDone;
         if (got.debtMethod) debtMethod = got.debtMethod;
         if (got.goals) goals = Array.isArray(got.goals) ? got.goals : [];
@@ -3464,7 +3546,7 @@
         checklistDone, debtMethod, goals, goalContributions, netWorthHistory,
         txTemplates, superData, debtMilestones, savingsRateHistory, darkMode,
         netWorthMilestones, paydayChecklistDone,
-        creditScores, household, bnplPlans, incomeRules, accounts,
+        creditScores, household, bnplPlans, incomeRules, accounts, savings,
         pendingConfirmations, themeMode
       };
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -3514,6 +3596,7 @@
           if (Array.isArray(data.bnplPlans)) bnplPlans = data.bnplPlans;
           if (data.incomeRules) incomeRules = data.incomeRules;
           if (Array.isArray(data.accounts)) accounts = data.accounts;
+          if (data.savings) savings = data.savings;
           if (data.pendingConfirmations) pendingConfirmations = data.pendingConfirmations;
           if (data.themeMode) themeMode = data.themeMode;
           initialDebt = debts.reduce((s, d) => s + (d.balance || 0), 0);
@@ -3527,6 +3610,7 @@
             // No named savers exist for these four; the app writes them with
             // fbSet at their point of use, so the restore does the same.
             fbSet('creditScores', creditScores), fbSet('accounts', accounts),
+            fbSet('savings', savings),
             fbSet('pendingConfirmations', pendingConfirmations),
             saveHousehold(), saveBnplPlans(), saveIncomeRules(), saveThemeMode()
           ]);
@@ -3594,7 +3678,7 @@
           checklistDone, debtMethod, goals, goalContributions, netWorthHistory,
           txTemplates, superData, debtMilestones, savingsRateHistory,
           netWorthMilestones, paydayChecklistDone, household, bnplPlans,
-          incomeRules,
+          incomeRules, savings,
 
           creditScores: [], accounts: [], pendingConfirmations: {}, cfoSnapshot: null
         };
@@ -5931,9 +6015,11 @@
                 <div class="flex-between"><div><strong>Cash at bank</strong><br><span class="text-muted">Tracked by the bot</span></div><div class="num">${AUD(snapCash())}</div></div>
               </div>
               <div style="padding:0.75rem;border-bottom:1px solid var(--border);opacity:0.85;">
-                <div class="flex-between"><div><strong>Savings</strong><br><span class="text-muted">Tracked by the bot</span></div><div class="num">${AUD(snapSavings())}</div></div>
+                <div class="flex-between"><div><strong>Savings</strong><br><span class="text-muted">Emergency fund</span></div>${setAsideAccounts().length > 1
+                  ? `<div class="num">${AUD(snapSavings())}</div>`
+                  : `<input type="number" min="0" step="0.01" aria-label="Savings amount" value="${Math.round(snapSavings() * 100) / 100}" onchange="updateSavingsAmount(this.value)" style="width:120px;padding:0.5rem;border:1px solid var(--border);border-radius:6px;" />`}</div>
               </div>
-              <div class="text-muted" style="font-size:12px;padding:0.5rem 0.75rem;">These two come from the bot — update them by texting it, not here. Don't add them below as well or they'll count twice.</div>
+              <div class="text-muted" style="font-size:12px;padding:0.5rem 0.75rem;">Cash comes from the bot — update it by texting. Savings can be changed here or by text. Don't add either below as well or they'll count twice.</div>
             ` : ''}
             <div style="padding: 1rem; background: var(--bg); border-radius: 8px; margin-bottom: 1rem;"><div class="flex-between"><span>Total</span><span class="num" style="font-weight: 700; font-size: 18px;">${AUD(totalAssets())}</span></div></div>
             <h3>Add Asset</h3>
@@ -8219,14 +8305,37 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
     }
 
     function renderEmergencyFundCard() {
-      const ef = cfoSnapshot && cfoSnapshot.emergencyFund;
-      if (!ef) return '';
-      const pct = Math.max(0, Math.min(100, ef.percentComplete || 0));
+      const snap = cfoSnapshot && cfoSnapshot.emergencyFund;
+      if (!snap) return '';
+      /* The snapshot is only rebuilt when the bot runs, so an edit made here
+       * would not show until then. The cost figure is still the engine's;
+       * only the sums that depend on the balance or target are redone. */
+      const current = snapSavings();
+      const custom = Number(savings && savings.targetAmount) > 0 ? Number(savings.targetAmount) : null;
+      const target = custom || Number(snap.targetAmount) || 0;
+      const monthlyCosts = (Number(snap.targetAmount) || 0) / (Number(snap.targetMonths) || 3);
+      const shortfall = Math.max(0, target - current);
+      const coverage = monthlyCosts > 0 ? Math.round(current / monthlyCosts * 100) / 100 : 0;
+      const asOf = String((savings && savings.asOf) || snap.savingsAsOf || '').slice(0, 10);
+      const sameReading = asOf === snap.savingsAsOf && current === Number(snap.currentSavings);
+      const ef = {
+        ...snap,
+        currentSavings: current, targetAmount: target, shortfall, coverageMonths: coverage,
+        percentComplete: target > 0 ? current / target * 100 : 0,
+        status: current <= 0 ? 'none' : shortfall <= 0 ? 'funded' : coverage < 1 ? 'critical' : 'building',
+        monthsToTarget: snap.contributionMonthly > 0 ? shortfall / snap.contributionMonthly : null,
+        savingsRecorded: current > 0,
+        savingsAsOf: asOf || null,
+        savingsDaysAgo: asOf ? Math.max(0, -daysUntil(asOf) - 1) : null,
+        depositsSince: sameReading ? snap.depositsSince : 0,
+        largePaymentSince: sameReading && snap.largePaymentSince
+      };
+      const pct = Math.max(0, Math.min(100, ef.percentComplete));
       const colour = ef.status === 'funded' ? 'var(--success)'
         : ef.status === 'building' ? 'var(--warning)' : 'var(--danger)';
       return `<div class="card">
         <div class="flex-between" style="align-items:baseline;">
-          <h2 style="margin:0;">${ef.accountName || 'Savings'}</h2>
+          <h2 style="margin:0;">${h(ef.accountName || 'Savings')}</h2>
           <span class="num" style="font-weight:700;">${AUD(ef.currentSavings || 0)} <span class="text-muted" style="font-weight:400;font-size:12px;">of ${AUD(ef.targetAmount || 0)}</span></span>
         </div>
         <div class="progress" style="height:10px;margin:0.85rem 0 0.5rem;">
@@ -8241,7 +8350,7 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
           <span>Paying in ${AUD(ef.contribution.amount)} ${ef.contribution.freq}${ef.depositsSince > 0 ? ` · includes ${ef.depositsSince} deposit${ef.depositsSince === 1 ? '' : 's'} since ${AUD(ef.savingsRecordedAmount)} on ${formatDate(ef.savingsAsOf)}` : ''}</span>
           <span class="text-muted">${
             ef.monthsToTarget != null && ef.monthsToTarget > 0
-              ? `3 months' cover by ${new Date(new Date().setMonth(new Date().getMonth() + Math.ceil(ef.monthsToTarget))).toLocaleDateString('en-AU', { month: 'short', year: 'numeric' })}`
+              ? `${custom ? 'Target reached' : "3 months' cover"} by ${new Date(new Date().setMonth(new Date().getMonth() + Math.ceil(ef.monthsToTarget))).toLocaleDateString('en-AU', { month: 'short', year: 'numeric' })}`
               : ef.shortfall > 0 ? '' : 'target reached'
           }</span>
         </div>` : ''}
@@ -8254,6 +8363,15 @@ Generated: ${new Date().toLocaleDateString('en-AU')}`;
           : (ef.savingsDaysAgo || 0) > 30
           ? `<div class="text-muted" style="font-size:11px;margin-top:0.5rem;">Last updated ${ef.savingsAsOf}.</div>`
           : ''}
+        <details style="margin-top:0.75rem;">
+          <summary style="cursor:pointer;font-size:13px;color:var(--accent);">Edit</summary>
+          <div class="form-row" style="margin-top:0.75rem;">
+            ${setAsideAccounts().length > 1 ? '' : `<div class="form-group"><label for="savingsAmount">In the fund now</label><input type="number" id="savingsAmount" min="0" step="0.01" value="${Math.round(current * 100) / 100}"></div>`}
+            <div class="form-group"><label for="savingsTarget">Target</label><input type="number" id="savingsTarget" min="0" step="0.01" value="${custom || ''}" placeholder="${Math.round(Number(snap.targetAmount) || 0)}"></div>
+          </div>
+          <div class="text-muted" style="font-size:12px;margin-bottom:0.75rem;">Leave the target blank to use three months of bills and minimum debt payments.</div>
+          <button class="btn-primary" onclick="saveSavingsForm()">Save</button>
+        </details>
       </div>`;
     }
 
